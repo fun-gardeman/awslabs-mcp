@@ -206,6 +206,12 @@ class CloudWatchMetricsTools:
                 description='Statistic to use in the ORDER BY clause. Required if sort_order is specified.'
             ),
         ] = None,
+        account_id: Annotated[
+            str | None,
+            Field(
+                description='The AWS account ID to query metrics from. Use this for cross-account observability when your account is configured as a monitoring account via CloudWatch Observability Access Manager (OAM). When specified, metrics are retrieved from the linked source account. If not specified, metrics are retrieved from the current account.'
+            ),
+        ] = None,
         region: Annotated[
             str | None,
             Field(
@@ -228,6 +234,10 @@ class CloudWatchMetricsTools:
         The function automatically determines whether to use standard GetMetricData or Metrics Insights
         based on the parameters provided. If any Metrics Insights specific parameters are provided
         (group_by_dimension, schema_dimension_keys, limit, sort_order, or order_by_statistic), it will use Metrics Insights.
+
+        Cross-account support: If your account is set up as a monitoring account in CloudWatch
+        Observability Access Manager (OAM), you can use the account_id parameter to query metrics
+        from linked source accounts.
 
         When using group_by_dimension, you must include that dimension in schema_dimension_keys.
 
@@ -354,10 +364,11 @@ class CloudWatchMetricsTools:
                     order_by_statistic,
                     sort_order,
                     limit,
+                    account_id,
                 )
             else:
                 metric_query = self._build_standard_metric_query(
-                    namespace, metric_name, dimensions, statistic, period
+                    namespace, metric_name, dimensions, statistic, period, account_id
                 )
 
             # Create CloudWatch client for the specified region
@@ -423,6 +434,7 @@ class CloudWatchMetricsTools:
         order_by_statistic,
         sort_order,
         limit,
+        account_id=None,
     ):
         """Build a Metrics Insights query."""
         logger.info(f'Building Metrics Insights query for {namespace}/{metric_name}')
@@ -481,9 +493,14 @@ class CloudWatchMetricsTools:
         query = ' '.join(query_parts)
         logger.info(f'Built Metrics Insights query: {query}')
 
-        return {'Id': 'm1', 'Expression': query, 'Period': period, 'ReturnData': True}
+        result = {'Id': 'm1', 'Expression': query, 'Period': period, 'ReturnData': True}
+        if account_id:
+            result['AccountId'] = account_id
+        return result
 
-    def _build_standard_metric_query(self, namespace, metric_name, dimensions, statistic, period):
+    def _build_standard_metric_query(
+        self, namespace, metric_name, dimensions, statistic, period, account_id=None
+    ):
         """Build a standard CloudWatch metric query."""
         logger.info(f'Using standard GetMetricData for {namespace}/{metric_name}')
         logger.info(f'Dimensions: {[f"{d.name}={d.value}" for d in dimensions]}')
@@ -494,7 +511,7 @@ class CloudWatchMetricsTools:
         # Convert dimensions to CloudWatch format
         cw_dimensions = [{'Name': d.name, 'Value': d.value} for d in dimensions]
 
-        return {
+        result = {
             'Id': 'm1',
             'MetricStat': {
                 'Metric': {
@@ -507,6 +524,9 @@ class CloudWatchMetricsTools:
             },
             'ReturnData': True,
         }
+        if account_id:
+            result['AccountId'] = account_id
+        return result
 
     def _process_metric_data_response(self, response):
         """Process the GetMetricData API response."""
@@ -790,12 +810,13 @@ class CloudWatchMetricsTools:
             additional_recommendations = []
             logger.info('No predefined recommendations found - performing metric analysis')
             analysis_result = await self.analyze_metric(
-                ctx,
-                namespace,
-                metric_name,
-                dimensions,
-                region,
-                statistic,
+                ctx=ctx,
+                namespace=namespace,
+                metric_name=metric_name,
+                dimensions=dimensions,
+                region=region,
+                profile_name=profile_name,
+                statistic=statistic,
             )
 
             # Generate additional recommendations based on seasonality
@@ -1074,6 +1095,12 @@ class CloudWatchMetricsTools:
             ],
             Field(description='The statistic to use for the metric analysis'),
         ] = 'AVG',
+        account_id: Annotated[
+            str | None,
+            Field(
+                description='The AWS account ID to query metrics from. Use this for cross-account observability when your account is configured as a monitoring account via CloudWatch Observability Access Manager (OAM). When specified, metrics are retrieved from the linked source account. If not specified, metrics are retrieved from the current account.'
+            ),
+        ] = None,
     ) -> Dict[str, Any]:
         """Analyzes CloudWatch metric data to determine seasonality, trend, data density and statistical properties.
 
@@ -1082,6 +1109,10 @@ class CloudWatchMetricsTools:
         - Trend analysis
         - Data density and publishing period
         - Advanced statistical measures (min/max/median, std dev, noise)
+
+        Cross-account support: If your account is set up as a monitoring account in CloudWatch
+        Observability Access Manager (OAM), you can use the account_id parameter to analyze metrics
+        from linked source accounts.
 
         Usage: Use this tool to get objective metric analysis data.
 
@@ -1131,6 +1162,7 @@ class CloudWatchMetricsTools:
                 start_time=start_time.isoformat(),
                 end_time=end_time.isoformat(),
                 statistic=statistic,
+                account_id=account_id,
                 region=region,
                 target_datapoints=analysis_period_minutes,
             )

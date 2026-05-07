@@ -76,8 +76,14 @@ class CloudWatchAlarmsTools:
         including both metric alarms and composite alarms. Results are optimized for
         LLM reasoning with summary-level information.
 
+        Cross-account support: If your account is configured as a monitoring account via
+        CloudWatch Observability Access Manager (OAM), this tool automatically returns
+        alarms from linked source accounts in addition to local alarms. No additional
+        parameters are needed - OAM handles cross-account alarm visibility transparently.
+
         Usage: Use this tool to get an overview of all active alarms in your AWS account
-        for troubleshooting, monitoring, and operational awareness.
+        (and linked source accounts if OAM is configured) for troubleshooting, monitoring,
+        and operational awareness.
 
         Args:
             ctx: The MCP context object for error handling and logging.
@@ -228,6 +234,11 @@ class CloudWatchAlarmsTools:
         This tool retrieves the history for a specified CloudWatch alarm, focusing primarily
         on state transitions to ALARM state. It also provides suggested time ranges for
         investigation based on the alarm's configuration and history.
+
+        Cross-account support: If your account is configured as a monitoring account via
+        CloudWatch Observability Access Manager (OAM), this tool can retrieve alarm history
+        for alarms in linked source accounts. OAM handles cross-account alarm visibility
+        transparently - simply provide the alarm name as it appears in the monitoring account.
 
         Usage: Use this tool to understand when an alarm fired and get useful time ranges
         for investigating the underlying issue using other CloudWatch tools. The tool is
