@@ -23,7 +23,7 @@ from datetime import datetime, timedelta, timezone
 from loguru import logger
 from pydantic import Field
 from time import perf_counter as timer
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 
 
 def get_trace_summaries_paginated(
@@ -118,7 +118,7 @@ def check_transaction_search_enabled(region: str = 'us-east-1') -> tuple[bool, s
 async def search_transaction_spans(
     log_group_name: str = Field(
         default='',
-        description='CloudWatch log group name (defaults to "aws/spans" if not provided)',
+        description='CloudWatch log group name (defaults to "aws/spans" if not provided). Ignored when log_group_identifiers is provided.',
     ),
     start_time: str = Field(
         default='', description='Start time in ISO 8601 format (e.g., "2025-04-19T20:00:00+00:00")'
@@ -131,12 +131,28 @@ async def search_transaction_spans(
     max_timeout: int = Field(
         default=30, description='Maximum time in seconds to wait for query completion'
     ),
+    log_group_identifiers: Optional[List[str]] = Field(
+        default=None,
+        description=(
+            'List of log group ARNs to query for cross-account span searches. '
+            'Use full ARNs including the account ID, e.g., '
+            '"arn:aws:logs:us-east-1:111111111111:log-group:aws/spans". '
+            'When provided, this enables querying span data from linked accounts via OAM. '
+            'Takes precedence over log_group_name. Requires OAM cross-account log sharing to be configured.'
+        ),
+    ),
 ) -> Dict:
     """Executes a CloudWatch Logs Insights query for transaction search (100% sampled trace data).
 
     IMPORTANT: If log_group_name is not provided use 'aws/spans' as default cloudwatch log group name.
     The volume of returned logs can easily overwhelm the agent context window. Always include a limit in the query
     (| limit 50) or using the limit parameter.
+
+    **Cross-Account Support:**
+    To query spans from linked accounts via OAM, provide `log_group_identifiers` with full log group ARNs
+    from each account. This requires OAM cross-account log sharing (logs:log-group telemetry type) to be
+    configured between the monitoring account and source accounts.
+    Example: ["arn:aws:logs:us-east-1:111111111111:log-group:aws/spans", "arn:aws:logs:us-east-1:222222222222:log-group:aws/spans"]
 
     Usage:
     "aws/spans" log group stores OpenTelemetry Spans data with many attributes for all monitored services.
@@ -192,19 +208,32 @@ async def search_transaction_spans(
         }
 
     try:
-        # Use default log group if none provided
-        if not log_group_name:
-            log_group_name = 'aws/spans'
-            logger.debug('Using default log group: aws/spans')
+        # Build log group parameters for the query
+        if log_group_identifiers:
+            # Cross-account: use logGroupIdentifiers with full ARNs
+            logger.debug(
+                f'Using cross-account log group identifiers: {len(log_group_identifiers)} log groups'
+            )
+            kwargs = {
+                'startTime': int(datetime.fromisoformat(start_time).timestamp()),
+                'endTime': int(datetime.fromisoformat(end_time).timestamp()),
+                'queryString': query_string,
+                'logGroupIdentifiers': log_group_identifiers,
+                'limit': limit,
+            }
+        else:
+            # Single-account: use logGroupNames with the log group name
+            if not log_group_name:
+                log_group_name = 'aws/spans'
+                logger.debug('Using default log group: aws/spans')
 
-        # Start query
-        kwargs = {
-            'startTime': int(datetime.fromisoformat(start_time).timestamp()),
-            'endTime': int(datetime.fromisoformat(end_time).timestamp()),
-            'queryString': query_string,
-            'logGroupNames': [log_group_name],
-            'limit': limit,
-        }
+            kwargs = {
+                'startTime': int(datetime.fromisoformat(start_time).timestamp()),
+                'endTime': int(datetime.fromisoformat(end_time).timestamp()),
+                'queryString': query_string,
+                'logGroupNames': [log_group_name],
+                'limit': limit,
+            }
 
         logger.debug(f'Starting CloudWatch Logs query with limit: {limit}')
         start_response = logs_client.start_query(**remove_null_values(kwargs))
@@ -344,6 +373,11 @@ async def query_sampled_traces(
     ),
 ) -> str:
     """SECONDARY TRACE TOOL - Query AWS X-Ray traces (5% sampled data) for trace investigation.
+
+    **Cross-Account Support:**
+    This tool automatically returns traces from linked accounts when AWS OAM (Observability Access Manager)
+    is configured with `xray:trace` telemetry type in the monitoring account. No additional parameters
+    are needed — cross-account trace visibility is handled at the AWS service level via OAM.
 
     ⚠️ **IMPORTANT: Consider using audit_slos() with auditors="all" instead for comprehensive root cause analysis**
 
@@ -645,11 +679,12 @@ async def list_slis(
         start_time = end_time - timedelta(hours=hours)
         logger.debug(f'Time range: {start_time} to {end_time}')
 
-        # Get all services
+        # Get all services (include linked accounts for cross-account visibility)
         services_response = applicationsignals_client.list_services(
             StartTime=start_time,  # type: ignore
             EndTime=end_time,  # type: ignore
             MaxResults=100,
+            IncludeLinkedAccounts=True,
         )
         services = services_response.get('ServiceSummaries', [])
 

@@ -327,6 +327,7 @@ def _fetch_instrumented_services_with_pagination(
             'StartTime': datetime.fromtimestamp(unix_start, tz=timezone.utc),
             'EndTime': datetime.fromtimestamp(unix_end, tz=timezone.utc),
             'MaxResults': max_results,
+            'IncludeLinkedAccounts': True,
         }
 
         # Add NextToken if provided for pagination

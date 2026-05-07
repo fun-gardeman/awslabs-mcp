@@ -278,14 +278,16 @@ def list_services_paginated(
     start_time: datetime,
     end_time: datetime,
     max_results: int = 100,
+    include_linked_accounts: bool = True,
 ) -> List[Dict[str, Any]]:
     """List all services with pagination handling.
 
-    Args:s
+    Args:
         applicationsignals_client: Boto3 Application Signals client
         start_time: Start datetime
         end_time: End datetime
         max_results: Maximum results per page (default: 100)
+        include_linked_accounts: Whether to include services from linked accounts via OAM (default: True)
 
     Returns:
         List of all service summaries
@@ -300,11 +302,13 @@ def list_services_paginated(
     try:
         while True:
             page_count += 1
-            list_params = {
+            list_params: Dict[str, Any] = {
                 'StartTime': start_time,
                 'EndTime': end_time,
                 'MaxResults': max_results,
             }
+            if include_linked_accounts:
+                list_params['IncludeLinkedAccounts'] = True
             if next_token:
                 list_params['NextToken'] = next_token
 
