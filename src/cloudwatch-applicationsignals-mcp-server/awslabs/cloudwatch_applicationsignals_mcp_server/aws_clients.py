@@ -19,6 +19,7 @@ import os
 from . import __version__
 from botocore.config import Config
 from loguru import logger
+from typing import List, Optional
 
 
 # Get AWS region from environment variable or use default
@@ -100,6 +101,33 @@ def _initialize_aws_clients():
 
     logger.debug('AWS clients initialized successfully')
     return logs, applicationsignals, cloudwatch, xray, synthetics, s3, iam, lambda_client, sts
+
+
+def build_log_group_arns(
+    account_ids: List[str],
+    log_group_name: str = 'aws/spans',
+    region: Optional[str] = None,
+) -> List[str]:
+    """Construct CloudWatch Logs log group ARNs for linked accounts.
+
+    This helper builds full ARNs suitable for use with the `logGroupIdentifiers`
+    parameter in CloudWatch Logs Insights queries, enabling cross-account span
+    searches via OAM.
+
+    Args:
+        account_ids: List of AWS account IDs to build ARNs for.
+        log_group_name: Log group name (default: 'aws/spans').
+        region: AWS region. Defaults to the configured AWS_REGION.
+
+    Returns:
+        List of log group ARNs in the format:
+        arn:aws:logs:<region>:<account_id>:log-group:<log_group_name>
+    """
+    target_region = region or AWS_REGION
+    return [
+        f'arn:aws:logs:{target_region}:{account_id}:log-group:{log_group_name}'
+        for account_id in account_ids
+    ]
 
 
 # Initialize clients at module level

@@ -169,6 +169,7 @@ def validate_and_enrich_service_targets(
                         StartTime=datetime.fromtimestamp(unix_start, tz=timezone.utc),
                         EndTime=datetime.fromtimestamp(unix_end, tz=timezone.utc),
                         MaxResults=100,
+                        IncludeLinkedAccounts=True,
                     )
 
                     # Find the service with matching name

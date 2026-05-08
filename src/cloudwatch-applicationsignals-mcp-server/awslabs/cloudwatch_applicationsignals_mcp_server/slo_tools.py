@@ -16,6 +16,7 @@
 
 import json
 from .aws_clients import applicationsignals_client
+from .utils import remove_null_values
 from botocore.exceptions import ClientError
 from loguru import logger
 from pydantic import Field
@@ -24,6 +25,10 @@ from time import perf_counter as timer
 
 async def get_slo(
     slo_id: str = Field(..., description='The ARN or name of the SLO to retrieve'),
+    include_linked_accounts: bool = Field(
+        default=True,
+        description='Whether to include SLOs from linked accounts (default: True). Requires AWS OAM configuration.',
+    ),
 ) -> str:
     """Get detailed information about a specific Service Level Objective (SLO).
 
@@ -62,7 +67,11 @@ async def get_slo(
     logger.info(f'Starting get_service_level_objective request for SLO: {slo_id}')
 
     try:
-        response = applicationsignals_client.get_service_level_objective(Id=slo_id)
+        get_params = remove_null_values({
+            'Id': slo_id,
+            'IncludeLinkedAccounts': include_linked_accounts if include_linked_accounts else None,
+        })
+        response = applicationsignals_client.get_service_level_objective(**get_params)
         slo = response.get('Slo', {})
 
         if not slo:

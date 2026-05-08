@@ -15,14 +15,24 @@
 """CloudWatch Application Signals MCP Server - Service-related tools."""
 
 from .aws_clients import applicationsignals_client, cloudwatch_client
+from .utils import remove_null_values
 from botocore.exceptions import ClientError
 from datetime import datetime, timedelta, timezone
 from loguru import logger
 from pydantic import Field
 from time import perf_counter as timer
+from typing import Optional
 
 
-async def list_monitored_services() -> str:
+async def list_monitored_services(
+    include_linked_accounts: bool = Field(
+        default=True,
+        description=(
+            'Whether to include services from linked accounts via OAM (default: True). '
+            'Requires AWS OAM to be configured with applicationsignals:service telemetry type.'
+        ),
+    ),
+) -> str:
     """OPTIONAL TOOL for service discovery - audit_services() can automatically discover services using wildcard patterns.
 
     **IMPORTANT: For service auditing and operation analysis, use audit_services() as the PRIMARY tool instead.**
@@ -79,9 +89,13 @@ async def list_monitored_services() -> str:
 
         # Get all services
         logger.debug(f'Querying services for time range: {start_time} to {end_time}')
-        response = applicationsignals_client.list_services(
-            StartTime=start_time, EndTime=end_time, MaxResults=100
-        )
+        list_params = remove_null_values({
+            'StartTime': start_time,
+            'EndTime': end_time,
+            'MaxResults': 100,
+            'IncludeLinkedAccounts': include_linked_accounts if include_linked_accounts else None,
+        })
+        response = applicationsignals_client.list_services(**list_params)
         services = response.get('ServiceSummaries', [])
         logger.debug(f'Retrieved {len(services)} services from Application Signals')
 
@@ -126,6 +140,21 @@ async def get_service_detail(
     service_name: str = Field(
         ..., description='Name of the service to get details for (case-sensitive)'
     ),
+    account_id: Optional[str] = Field(
+        default=None,
+        description=(
+            'AWS account ID of the account that owns the service. '
+            'Use this when querying a service from a linked account via OAM. '
+            'If not provided, searches the monitoring account only.'
+        ),
+    ),
+    include_linked_accounts: bool = Field(
+        default=True,
+        description=(
+            'Whether to include services from linked accounts when discovering the service (default: True). '
+            'Requires AWS OAM to be configured with applicationsignals:service telemetry type.'
+        ),
+    ),
 ) -> str:
     """Get detailed information about a specific Application Signals service.
 
@@ -168,15 +197,24 @@ async def get_service_detail(
         start_time = end_time - timedelta(hours=24)
 
         # First, get all services to find the one we want
-        services_response = applicationsignals_client.list_services(
-            StartTime=start_time, EndTime=end_time, MaxResults=100
-        )
+        list_params = remove_null_values({
+            'StartTime': start_time,
+            'EndTime': end_time,
+            'MaxResults': 100,
+            'IncludeLinkedAccounts': include_linked_accounts if include_linked_accounts else None,
+        })
+        services_response = applicationsignals_client.list_services(**list_params)
 
-        # Find the service with matching name
+        # Find the service with matching name (and optional account_id filter)
         target_service = None
         for service in services_response.get('ServiceSummaries', []):
             key_attrs = service.get('KeyAttributes', {})
             if key_attrs.get('Name') == service_name:
+                # If account_id is specified, also match on AwsAccountId if present
+                if account_id:
+                    service_account = key_attrs.get('AwsAccountId', '')
+                    if service_account and service_account != account_id:
+                        continue
                 target_service = service
                 break
 
@@ -270,6 +308,13 @@ async def query_service_metrics(
     hours: int = Field(
         default=1, description='Number of hours to look back (default 1, max 168 for 1 week)'
     ),
+    include_linked_accounts: bool = Field(
+        default=True,
+        description=(
+            'Whether to include services from linked accounts when discovering the service (default: True). '
+            'Requires AWS OAM to be configured with applicationsignals:service telemetry type.'
+        ),
+    ),
 ) -> str:
     """Get CloudWatch metrics for a specific Application Signals service.
 
@@ -305,9 +350,13 @@ async def query_service_metrics(
         start_time = end_time - timedelta(hours=hours)
 
         # Get service details to find metrics
-        services_response = applicationsignals_client.list_services(
-            StartTime=start_time, EndTime=end_time, MaxResults=100
-        )
+        list_params = remove_null_values({
+            'StartTime': start_time,
+            'EndTime': end_time,
+            'MaxResults': 100,
+            'IncludeLinkedAccounts': include_linked_accounts if include_linked_accounts else None,
+        })
+        services_response = applicationsignals_client.list_services(**list_params)
 
         # Find the target service
         target_service = None
@@ -466,6 +515,21 @@ async def list_service_operations(
         default=24,
         description='Number of hours to look back for operation discovery (default 24, max 24 for Application Signals operation discovery)',
     ),
+    account_id: Optional[str] = Field(
+        default=None,
+        description=(
+            'AWS account ID of the account that owns the service. '
+            'Use this when querying operations for a service from a linked account via OAM. '
+            'If not provided, searches the monitoring account only.'
+        ),
+    ),
+    include_linked_accounts: bool = Field(
+        default=True,
+        description=(
+            'Whether to include services from linked accounts when discovering the service (default: True). '
+            'Requires AWS OAM to be configured with applicationsignals:service telemetry type.'
+        ),
+    ),
 ) -> str:
     """OPERATION DISCOVERY TOOL - For operation inventory only. Use audit_services() as PRIMARY tool for operation auditing.
 
@@ -525,15 +589,24 @@ async def list_service_operations(
         start_time = end_time - timedelta(hours=hours)
 
         # First, get the service to find its key attributes
-        services_response = applicationsignals_client.list_services(
-            StartTime=start_time, EndTime=end_time, MaxResults=100
-        )
+        list_params = remove_null_values({
+            'StartTime': start_time,
+            'EndTime': end_time,
+            'MaxResults': 100,
+            'IncludeLinkedAccounts': include_linked_accounts if include_linked_accounts else None,
+        })
+        services_response = applicationsignals_client.list_services(**list_params)
 
-        # Find the target service
+        # Find the target service (with optional account_id filter)
         target_service = None
         for service in services_response.get('ServiceSummaries', []):
             key_attrs = service.get('KeyAttributes', {})
             if key_attrs.get('Name') == service_name:
+                # If account_id is specified, also match on AwsAccountId if present
+                if account_id:
+                    service_account = key_attrs.get('AwsAccountId', '')
+                    if service_account and service_account != account_id:
+                        continue
                 target_service = service
                 break
 
